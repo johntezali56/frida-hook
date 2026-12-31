@@ -9,6 +9,8 @@ on:
         default: v1.0.0
         type: string
   push:
+    branches:
+      - main
     tags:
       - "v*"
 
@@ -95,7 +97,7 @@ jobs:
       - name: Publish versioned release asset
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          tag_name: ${{ inputs.release_tag || 'v1.0.0' }}
           name: Frida Gadget Engine ${{ env.FRIDA_VERSION }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
