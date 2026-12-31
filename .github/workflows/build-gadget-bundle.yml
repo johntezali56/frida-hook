@@ -1,0 +1,103 @@
+name: Build Frida Gadget Bundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag to publish
+        required: true
+        default: v1.0.0
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: frida-gadget-bundle-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FRIDA_VERSION: "17.26.1"
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xz-utils zip unzip file binutils
+          python -m pip install --disable-pip-version-check json5==0.9.25
+
+      - name: Validate engine inputs
+        run: |
+          test -s agent.js
+          test -s engine.js
+          test -s config.json
+          python - <<'PY'
+          import json5
+          from pathlib import Path
+          config = json5.loads(Path("config.json").read_text(encoding="utf-8"))
+          assert isinstance(config, dict), "config.json must contain a JSON object"
+          interaction = config.get("interaction")
+          assert isinstance(interaction, dict), "missing interaction object"
+          assert interaction.get("type") == "script", "Gadget must use Script interaction"
+          assert interaction.get("path") == "libfrida-gadget.script.so", "unexpected script path"
+          assert isinstance(interaction.get("parameters"), dict), "missing parameters object"
+          print("Config parsed; Gadget Script interaction validated.")
+          PY
+
+      - name: Download official Frida Gadget
+        run: |
+          asset="frida-gadget-${FRIDA_VERSION}-android-arm64.so.xz"
+          url="https://github.com/frida/frida/releases/download/${FRIDA_VERSION}/${asset}"
+          curl --fail --location --retry 3 --retry-all-errors "${url}" -o gadget.so.xz
+          xz --decompress --stdout gadget.so.xz > libfrida-gadget.so
+          test -s libfrida-gadget.so
+          readelf -h libfrida-gadget.so | grep -q "AArch64"
+          file libfrida-gadget.so
+
+      - name: Assemble and verify bundle
+        run: |
+          mkdir -p dist/bundle
+          cp libfrida-gadget.so dist/bundle/libfrida-gadget.so
+          cp agent.js dist/bundle/libfrida-gadget.script.so
+          python - <<'PY'
+          import json
+          import json5
+          from pathlib import Path
+          source = json5.loads(Path("config.json").read_text(encoding="utf-8"))
+          Path("dist/bundle/libfrida-gadget.config.so").write_text(
+              json.dumps(source, ensure_ascii=False, indent=2) + "\\n",
+              encoding="utf-8"
+          )
+          script = Path("dist/bundle/libfrida-gadget.script.so").read_bytes()
+          assert len(script) > 100_000, "compiled agent is unexpectedly small"
+          assert b"rpc.exports" in script, "compiled agent does not expose Gadget RPC exports"
+          gadget = Path("dist/bundle/libfrida-gadget.so").read_bytes()
+          assert gadget[:4] == b"\\x7fELF", "Gadget is not an ELF shared library"
+          config = json.loads(Path("dist/bundle/libfrida-gadget.config.so").read_text(encoding="utf-8"))
+          assert config["interaction"]["path"] == "libfrida-gadget.script.so"
+          print("All three bundle files passed structural validation.")
+          PY
+          cd dist/bundle
+          sha256sum libfrida-gadget.so libfrida-gadget.config.so libfrida-gadget.script.so > SHA256SUMS.txt
+          zip -9 ../frida-gadget-bundle.zip libfrida-gadget.so libfrida-gadget.config.so libfrida-gadget.script.so SHA256SUMS.txt
+          unzip -l ../frida-gadget-bundle.zip
+          unzip -t ../frida-gadget-bundle.zip
+
+      - name: Publish versioned release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: Frida Gadget Engine ${{ env.FRIDA_VERSION }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: dist/frida-gadget-bundle.zip
