@@ -76,14 +76,14 @@ jobs:
           from pathlib import Path
           source = json5.loads(Path("config.json").read_text(encoding="utf-8"))
           Path("dist/bundle/libfrida-gadget.config.so").write_text(
-              json.dumps(source, ensure_ascii=False, indent=2) + "\n",
+              json.dumps(source, ensure_ascii=False, indent=2) + chr(10),
               encoding="utf-8"
           )
           script = Path("dist/bundle/libfrida-gadget.script.so").read_bytes()
           assert len(script) > 100_000, "compiled agent is unexpectedly small"
           assert b"rpc.exports" in script, "compiled agent does not expose Gadget RPC exports"
           gadget = Path("dist/bundle/libfrida-gadget.so").read_bytes()
-          assert gadget[:4] == b"\\x7fELF", "Gadget is not an ELF shared library"
+          assert gadget.startswith(bytes.fromhex("7f454c46")), "Gadget is not an ELF shared library"
           config = json.loads(Path("dist/bundle/libfrida-gadget.config.so").read_text(encoding="utf-8"))
           assert config["interaction"]["path"] == "libfrida-gadget.script.so"
           print("All three bundle files passed structural validation.")
