@@ -76,7 +76,7 @@ jobs:
           from pathlib import Path
           source = json5.loads(Path("config.json").read_text(encoding="utf-8"))
           Path("dist/bundle/libfrida-gadget.config.so").write_text(
-              json.dumps(source, ensure_ascii=False, indent=2) + "\\n",
+              json.dumps(source, ensure_ascii=False, indent=2) + "\n",
               encoding="utf-8"
           )
           script = Path("dist/bundle/libfrida-gadget.script.so").read_bytes()
